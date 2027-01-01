@@ -13,6 +13,7 @@ The design and all decisions live in `docs/DESIGN.md`. Ideas outside the MVP go 
 ## Comments
 
 - Few comments. Prefer clear names and small functions.
+- Keep each comment short: one line where possible, two at most.
 - Comment only what the code can't show: why a lock is needed, why the order matters, a PostgreSQL behavior that would surprise a reader.
 - No comments that repeat the code, no banners, no step numbers.
 - Longer explanations go in `docs/` or in the message to the owner.
