@@ -1,6 +1,6 @@
 # WhoseTurn
 
-An assignment engine: a small service that decides which agent gets which work item, and records why.
+An assignment engine: a small service that decides which assignee gets which work item, and records why.
 
 It is a learning project for logging and debugging concurrent systems. It is built with Rust, axum, sqlx and PostgreSQL.
 

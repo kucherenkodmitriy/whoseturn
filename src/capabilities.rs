@@ -1,17 +1,17 @@
 use std::collections::BTreeSet;
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct BlankSkill;
+pub struct BlankCapability;
 
-/// Blank skills are errors: a typo must not become "needs nothing".
-pub fn normalize(raw: &[String]) -> Result<Vec<String>, BlankSkill> {
+/// Blank capabilities are errors: a typo must not become "needs nothing".
+pub fn normalize(raw: &[String]) -> Result<Vec<String>, BlankCapability> {
     let mut unique = BTreeSet::new();
-    for skill in raw {
-        let skill = skill.trim().to_lowercase();
-        if skill.is_empty() {
-            return Err(BlankSkill);
+    for capability in raw {
+        let capability = capability.trim().to_lowercase();
+        if capability.is_empty() {
+            return Err(BlankCapability);
         }
-        unique.insert(skill);
+        unique.insert(capability);
     }
     Ok(unique.into_iter().collect())
 }
@@ -19,7 +19,7 @@ pub fn normalize(raw: &[String]) -> Result<Vec<String>, BlankSkill> {
 pub fn missing(required: &[String], has: &[String]) -> Vec<String> {
     required
         .iter()
-        .filter(|skill| !has.contains(skill))
+        .filter(|capability| !has.contains(capability))
         .cloned()
         .collect()
 }
@@ -39,17 +39,17 @@ mod tests {
     }
 
     #[test]
-    fn normalize_accepts_no_skills() {
+    fn normalize_accepts_no_capabilities() {
         assert_eq!(normalize(&[]), Ok(vec![]));
     }
 
     #[test]
-    fn normalize_rejects_a_blank_skill() {
-        assert_eq!(normalize(&strings(&["rust", "   "])), Err(BlankSkill));
+    fn normalize_rejects_a_blank_capability() {
+        assert_eq!(normalize(&strings(&["rust", "   "])), Err(BlankCapability));
     }
 
     #[test]
-    fn missing_lists_only_what_the_agent_lacks() {
+    fn missing_lists_only_what_the_assignee_lacks() {
         let required = strings(&["billing", "rust", "sql"]);
         let has = strings(&["rust", "go"]);
         assert_eq!(missing(&required, &has), strings(&["billing", "sql"]));

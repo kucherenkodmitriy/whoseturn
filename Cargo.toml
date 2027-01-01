@@ -2,7 +2,7 @@
 name = "whoseturn"
 version = "0.1.0"
 edition = "2024"
-description = "Assignment engine: decides which agent gets which work item"
+description = "Assignment engine: decides which assignee gets which work item"
 license = "MIT"
 publish = false
 
