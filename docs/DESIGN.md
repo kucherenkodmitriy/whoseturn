@@ -6,7 +6,7 @@ Status: decisions made (see the end), build in progress. Working rules are in `C
 
 All ids are `bigint` identity columns (D10).
 
-- `assignees`: id, name (unique), capabilities `text[]`, max_active (`CHECK > 0`), available, created_at.
+- `assignees`: id, name (unique), capabilities `text[]`, capacity (`CHECK > 0`), available, created_at.
 - `work_items`: id, title, required_capabilities `text[]`, status (`CHECK IN ('queued','assigned','completed')`), created_at, completed_at.
 - `decisions` (append-only): id, item_id, request_id, strategy, outcome (`assigned` or `unassigned`), chosen_assignee_id (nullable), reason (one sentence from the strategy), required_capabilities (as they were at decision time), candidates `jsonb`, created_at. Each candidate entry holds assignee id, name, capabilities, load, capacity, an `eligible` flag and a list of rejection reasons. An assignee can fail several checks at once, and all of them are stored: `unavailable`, `missing_capabilities: [...]`, `at_capacity`. A trigger rejects UPDATE and DELETE.
 - `assignments`: id, item_id, assignee_id, decision_id (`NOT NULL UNIQUE` foreign key), assigned_at, released_at (nullable).
@@ -39,7 +39,7 @@ Why READ COMMITTED: each statement sees what was committed before it started, so
 
 Complete is one transaction: set `released_at`, set the item to `completed`. It takes the global lock, so assign and complete are fully ordered (D2).
 
-An assignee edit that changes capabilities, `max_active` or `available` is one transaction under the global lock (D3), so it cannot land between an assign's read and its write. Assignee and item creation are single statements without the lock.
+An assignee edit that changes capabilities, `capacity` or `available` is one transaction under the global lock (D3), so it cannot land between an assign's read and its write. Assignee and item creation are single statements without the lock.
 
 ## Lock and sync point injection
 
@@ -63,7 +63,7 @@ The engine is built from three parts: the pool, a global lock and a sync point. 
 - Client disconnects while waiting for the lock, or while holding it: axum drops the handler and sqlx rolls the transaction back, but not at once. Dropping a sqlx transaction only queues the `ROLLBACK`; it is sent when the connection is next used or returned to the pool. Until then PostgreSQL still sees a waiting or lock-holding session. Two tests cover these cases and record what `pg_stat_activity` and `pg_locks` show for the connection, and `docs/DEBUGGING.md` describes it.
 - Client disconnects during `COMMIT`: the commit can still succeed after the caller is gone, so an item can be assigned without the caller knowing. To find out, read `GET /items/{id}/explain` and look for a decision, or search the logs for the request ID: a request span that closes with no status and no "request finished" line was dropped.
 - Database unreachable: 503. No retries.
-- An assignee edit that lowers `max_active` below the current load, or removes a capability that a held item requires: 409. Setting `available = false` is always allowed; it only affects future assigns (D3).
+- An assignee edit that lowers `capacity` below the current load, or removes a capability that a held item requires: 409. Setting `available = false` is always allowed; it only affects future assigns (D3).
 
 ## Build steps
 
@@ -84,7 +84,7 @@ Each step below is split into atomic iterations as described in `CLAUDE.md`.
 One function runs against the database and returns every violation it finds. Every concurrency test calls it at the end.
 
 - An item has at most one active assignment.
-- An assignee's active assignments never exceed `max_active`. Only active assignments count.
+- An assignee's active assignments never exceed `capacity`. Only active assignments count.
 - For an active assignment, the assignee's current capabilities include the item's required capabilities.
 - For a completed assignment, the assignee's current capabilities are not checked, because an assignee may drop a capability once the work that needed it is done. The required capabilities are compared with the decision record instead: the chosen candidate's stored capabilities must include them.
 - Every assignment has exactly one decision, and every `assigned` decision has exactly one assignment.
@@ -96,13 +96,13 @@ One function runs against the database and returns every violation it finds. Eve
 Both strategies see only assignees that are available, have all required capabilities and have free capacity.
 
 - Round robin: one global rotation. It picks the eligible assignee with the lowest id above the cursor, and wraps to the lowest eligible id when there is none.
-- Least loaded: the lowest share of capacity in use, `active / max_active`. Ties go to the lowest assignee id. Ratios are compared by cross-multiplying integers, so no floats are involved.
+- Least loaded: the lowest share of capacity in use, `active / capacity`. Ties go to the lowest assignee id. Ratios are compared by cross-multiplying integers, so no floats are involved.
 
 ## Decisions
 
 - D1. The global lock is `pg_advisory_xact_lock` with one constant key. It is released at commit or rollback and shows in `pg_locks` as `advisory`.
 - D2. Complete takes the global lock.
-- D3. Assignee edits: `available = false` is always allowed. Lowering `max_active` below the load, or removing a capability a held item needs, is rejected with 409. Every edit that affects eligibility takes the global lock.
+- D3. Assignee edits: `available = false` is always allowed. Lowering `capacity` below the load, or removing a capability a held item needs, is rejected with 409. Every edit that affects eligibility takes the global lock.
 - D4. No database net for capacity or capabilities. The checker is the only guard.
 - D5. Round robin state is a one-row cursor table, updated inside the assign transaction. One global rotation.
 - D6. No eligible assignee: 200 with `outcome: "unassigned"`, and the decision is recorded.

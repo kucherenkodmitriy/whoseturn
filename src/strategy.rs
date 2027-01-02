@@ -2,14 +2,14 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::capabilities;
+use crate::capabilities::{Capability, CapabilitySet};
 
 #[derive(Debug, Clone)]
 pub struct AssigneeSnapshot {
     pub id: i64,
     pub name: String,
-    pub capabilities: Vec<String>,
-    pub max_active: i32,
+    pub capabilities: CapabilitySet,
+    pub capacity: i32,
     pub available: bool,
     pub active: i64,
 }
@@ -18,7 +18,7 @@ pub struct AssigneeSnapshot {
 #[serde(tag = "code", rename_all = "snake_case")]
 pub enum Rejection {
     Unavailable,
-    MissingCapabilities { missing: Vec<String> },
+    MissingCapabilities { missing: Vec<Capability> },
     AtCapacity,
 }
 
@@ -27,9 +27,9 @@ pub enum Rejection {
 pub struct Candidate {
     pub assignee_id: i64,
     pub name: String,
-    pub capabilities: Vec<String>,
+    pub capabilities: CapabilitySet,
     pub active: i64,
-    pub max_active: i32,
+    pub capacity: i32,
     pub eligible: bool,
     pub reasons: Vec<Rejection>,
 }
@@ -105,16 +105,19 @@ pub fn by_name(name: &str) -> Option<&'static dyn Strategy> {
     }
 }
 
-fn rejections(required_capabilities: &[String], assignee: &AssigneeSnapshot) -> Vec<Rejection> {
+fn rejections(
+    required_capabilities: &CapabilitySet,
+    assignee: &AssigneeSnapshot,
+) -> Vec<Rejection> {
     let mut reasons = Vec::new();
     if !assignee.available {
         reasons.push(Rejection::Unavailable);
     }
-    let missing = capabilities::missing(required_capabilities, &assignee.capabilities);
+    let missing = required_capabilities.missing_from(&assignee.capabilities);
     if !missing.is_empty() {
         reasons.push(Rejection::MissingCapabilities { missing });
     }
-    if assignee.active >= i64::from(assignee.max_active) {
+    if assignee.active >= i64::from(assignee.capacity) {
         reasons.push(Rejection::AtCapacity);
     }
     reasons
@@ -122,7 +125,7 @@ fn rejections(required_capabilities: &[String], assignee: &AssigneeSnapshot) -> 
 
 pub fn decide(
     strategy: &dyn Strategy,
-    required_capabilities: &[String],
+    required_capabilities: &CapabilitySet,
     assignees: &[AssigneeSnapshot],
     rotation: RotationState,
 ) -> Selection {
@@ -138,7 +141,7 @@ pub fn decide(
                 name: assignee.name.clone(),
                 capabilities: assignee.capabilities.clone(),
                 active: assignee.active,
-                max_active: assignee.max_active,
+                capacity: assignee.capacity,
                 eligible: reasons.is_empty(),
                 reasons,
             }
@@ -172,19 +175,19 @@ pub fn decide(
 mod tests {
     use super::*;
 
-    fn assignee(id: i64, capabilities: &[&str], active: i64, max_active: i32) -> AssigneeSnapshot {
+    fn assignee(id: i64, capabilities: &[&str], active: i64, capacity: i32) -> AssigneeSnapshot {
         AssigneeSnapshot {
             id,
             name: format!("assignee-{id}"),
-            capabilities: capabilities.iter().map(|s| s.to_string()).collect(),
-            max_active,
+            capabilities: required(capabilities),
+            capacity,
             available: true,
             active,
         }
     }
 
-    fn required(capabilities: &[&str]) -> Vec<String> {
-        capabilities.iter().map(|s| s.to_string()).collect()
+    fn required(capabilities: &[&str]) -> CapabilitySet {
+        CapabilitySet::parse(capabilities).unwrap()
     }
 
     fn after(last_assignee_id: i64) -> RotationState {
@@ -220,7 +223,7 @@ mod tests {
             [
                 Rejection::Unavailable,
                 Rejection::MissingCapabilities {
-                    missing: required(&["rust"])
+                    missing: vec![Capability::parse("rust").unwrap()],
                 },
                 Rejection::AtCapacity,
             ]
@@ -231,7 +234,7 @@ mod tests {
     fn an_item_without_required_capabilities_can_go_to_any_assignee() {
         let selection = decide(
             &RoundRobin,
-            &[],
+            &required(&[]),
             &[assignee(1, &[], 0, 1)],
             RotationState::default(),
         );
@@ -241,7 +244,12 @@ mod tests {
     #[test]
     fn the_last_free_slot_is_usable_and_a_full_assignee_is_not() {
         let assignees = [assignee(1, &[], 2, 2), assignee(2, &[], 1, 2)];
-        let selection = decide(&RoundRobin, &[], &assignees, RotationState::default());
+        let selection = decide(
+            &RoundRobin,
+            &required(&[]),
+            &assignees,
+            RotationState::default(),
+        );
 
         assert_eq!(selection.chosen, Some(2));
         assert_eq!(reasons_of(&selection, 1), [Rejection::AtCapacity]);
@@ -255,7 +263,12 @@ mod tests {
             assignee(1, &[], 0, 1),
             assignee(2, &[], 0, 1),
         ];
-        let selection = decide(&RoundRobin, &[], &assignees, RotationState::default());
+        let selection = decide(
+            &RoundRobin,
+            &required(&[]),
+            &assignees,
+            RotationState::default(),
+        );
 
         let ids: Vec<i64> = selection.candidates.iter().map(|c| c.assignee_id).collect();
         assert_eq!(ids, [1, 2, 3]);
@@ -264,7 +277,12 @@ mod tests {
     #[test]
     fn round_robin_starts_with_the_lowest_id() {
         let assignees = [assignee(2, &[], 0, 1), assignee(5, &[], 0, 1)];
-        let selection = decide(&RoundRobin, &[], &assignees, RotationState::default());
+        let selection = decide(
+            &RoundRobin,
+            &required(&[]),
+            &assignees,
+            RotationState::default(),
+        );
         assert_eq!(selection.chosen, Some(2));
     }
 
@@ -275,7 +293,7 @@ mod tests {
             assignee(2, &[], 0, 1),
             assignee(3, &[], 0, 1),
         ];
-        let selection = decide(&RoundRobin, &[], &assignees, after(2));
+        let selection = decide(&RoundRobin, &required(&[]), &assignees, after(2));
         assert_eq!(selection.chosen, Some(3));
     }
 
@@ -286,7 +304,7 @@ mod tests {
             assignee(2, &[], 0, 1),
             assignee(3, &[], 0, 1),
         ];
-        let selection = decide(&RoundRobin, &[], &assignees, after(3));
+        let selection = decide(&RoundRobin, &required(&[]), &assignees, after(3));
         assert_eq!(selection.chosen, Some(1));
         assert!(selection.reason.contains("wrapped"));
     }
@@ -309,7 +327,7 @@ mod tests {
             assignee(2, &[], 1, 1),
             assignee(3, &[], 0, 1),
         ];
-        let selection = decide(&RoundRobin, &[], &assignees, after(2));
+        let selection = decide(&RoundRobin, &required(&[]), &assignees, after(2));
         assert_eq!(selection.chosen, Some(3));
     }
 
@@ -342,7 +360,7 @@ mod tests {
                 "name": "assignee-7",
                 "capabilities": ["sql"],
                 "active": 0,
-                "max_active": 2,
+                "capacity": 2,
                 "eligible": false,
                 "reasons": [
                     {"code": "unavailable"},
